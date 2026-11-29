@@ -4062,5 +4062,188 @@ Status: Completed / Paid
 
   <script src="sos_pwa_push.js"></script>
   <script src="sos_alert_hub.js"></script>
+
+<!-- AETHER_SOS_PAIRED_BRIDGE_START -->
+<script>
+(function() {
+  'use strict';
+  const AETHER_SOS_API_KEY = 'vst_sos_live_373f171796ebaa165892b29ce4f74da2ba4662df';
+  const SYNC_URLS = ['https://vci.viperstudiostechnologies.com/api/aether-brain/v1/spoke/sos-sync', 'https://timecard.viperstudiostechnologies.com/api/aether-brain/v1/spoke/sos-sync'];
+  const APP_ROLE = 'payroll';
+  const DEFAULT_CHANNEL = 'sos_spotless_primary';
+  const PAYROLL_KEYS = ["spotless_payroll_state_v1","spotless_executive_payroll_v1"];
+  const PUNCHES_KEYS = ["sos_timecard_punches_v1","spotless_cleaner_punches_v2"];
+  const ADJ_KEYS = ["sos_adjustments_v1","spotless_timecard_adjustments_v1"];
+
+  let lastAppliedTs = 0;
+  let seenAlertIds = new Set();
+  let isApplyingRemote = false;
+  let debounceTimer = null;
+
+  function resolveChannel() {
+    try {
+      const sp = new URLSearchParams(window.location.search || '');
+      const qChan = (sp.get('company') || sp.get('channel') || '').trim();
+      if (qChan) {
+        localStorage.setItem('AETHER_SOS_COMPANY_CHANNEL', qChan);
+        return qChan;
+      }
+      return localStorage.getItem('AETHER_SOS_COMPANY_CHANNEL') || DEFAULT_CHANNEL;
+    } catch (e) {
+      return DEFAULT_CHANNEL;
+    }
+  }
+
+  function readFirstJson(keys, fallback) {
+    for (let i = 0; i < keys.length; i++) {
+      try {
+        const raw = localStorage.getItem(keys[i]);
+        if (raw) return JSON.parse(raw);
+      } catch (e) {}
+    }
+    return fallback;
+  }
+
+  async function requestAetherSync(method, bodyObj) {
+    const channel = resolveChannel();
+    for (let i = 0; i < SYNC_URLS.length; i++) {
+      const base = SYNC_URLS[i];
+      const url = method === 'GET' ? (base + '?channel=' + encodeURIComponent(channel)) : base;
+      try {
+        const res = await fetch(url, {
+          method: method,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Aether-Api-Key': AETHER_SOS_API_KEY,
+            'Authorization': 'Bearer ' + AETHER_SOS_API_KEY,
+            'X-SOS-Channel': channel
+          },
+          body: method === 'POST' ? JSON.stringify(Object.assign({ apiKey: AETHER_SOS_API_KEY, channel: channel, sourceApp: APP_ROLE }, bodyObj || {})) : undefined
+        });
+        if (res.ok) {
+          return await res.json();
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function applyRemoteState(resp) {
+    if (!resp || !resp.ok || !resp.state) return;
+    if (resp.updatedAtMs && resp.updatedAtMs <= lastAppliedTs) return;
+    isApplyingRemote = true;
+    try {
+      const st = resp.state;
+      // 1. Sync Payroll Roster & Worksites -> Timecard & Payroll
+      if (st.payroll && typeof st.payroll === 'object') {
+        PAYROLL_KEYS.forEach(function(k) {
+          localStorage.setItem(k, JSON.stringify(st.payroll));
+        });
+        if (APP_ROLE === 'payroll' && window.AppData) {
+          window.AppData = st.payroll;
+        }
+      }
+
+      // 2. Merge Punches -> Payroll & Timecard
+      if (st.punches && typeof st.punches === 'object') {
+        const curP = readFirstJson(PUNCHES_KEYS, { activePunches: {}, history: [] }) || { activePunches: {}, history: [] };
+        const map = new Map();
+        (curP.history || []).concat(st.punches.history || []).forEach(function(p) {
+          if (!p) return;
+          const id = String(p.id || ((p.employee || p.employeeName || 'emp') + '_' + (p.timestamp || p.clockInTime || '') + '_' + (p.date || '')));
+          map.set(id, p);
+        });
+        const mergedPunches = {
+          activePunches: Object.assign({}, curP.activePunches || {}, st.punches.activePunches || {}),
+          history: Array.from(map.values()).sort(function(a, b) { return (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0); })
+        };
+        PUNCHES_KEYS.forEach(function(k) {
+          localStorage.setItem(k, JSON.stringify(mergedPunches));
+        });
+      }
+
+      // 3. Merge Adjustments
+      if (Array.isArray(st.adjustments)) {
+        const curA = readFirstJson(ADJ_KEYS, []) || [];
+        const adjMap = new Map();
+        curA.concat(st.adjustments).forEach(function(a) {
+          if (!a) return;
+          const id = String(a.id || ((a.employeeName || 'emp') + '_' + (a.date || '') + '_' + (a.hours || '')));
+          adjMap.set(id, a);
+        });
+        const mergedAdj = Array.from(adjMap.values()).sort(function(a, b) { return (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0); });
+        ADJ_KEYS.forEach(function(k) {
+          localStorage.setItem(k, JSON.stringify(mergedAdj));
+        });
+      }
+
+      // 4. Fire Inbound Off-Site Geofence Alerts on Payroll App
+      if (APP_ROLE === 'payroll' && Array.isArray(st.alerts)) {
+        st.alerts.forEach(function(al) {
+          if (!al || !al.id || seenAlertIds.has(al.id)) return;
+          seenAlertIds.add(al.id);
+          if (typeof window.handleIncomingCloudAlert === 'function' && (Date.now() - Number(al.timestamp || 0) < 3600000)) {
+            try { window.handleIncomingCloudAlert(al); } catch (e) {}
+          }
+        });
+      }
+
+      if (resp.updatedAtMs) lastAppliedTs = resp.updatedAtMs;
+      if (typeof window.renderView === 'function') try { window.renderView(); } catch (e) {}
+      if (typeof window.renderTimecardsTable === 'function') try { window.renderTimecardsTable(); } catch (e) {}
+      if (typeof window.updateBellAlerts === 'function') try { window.updateBellAlerts(); } catch (e) {}
+      if (typeof window.refreshUI === 'function') try { window.refreshUI(); } catch (e) {}
+    } finally {
+      setTimeout(function() { isApplyingRemote = false; }, 200);
+    }
+  }
+
+  function pushNow(extraPayload) {
+    if (isApplyingRemote) return;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(async function() {
+      const snapshot = {
+        payroll: APP_ROLE === 'payroll' ? readFirstJson(PAYROLL_KEYS, null) : undefined,
+        punches: readFirstJson(PUNCHES_KEYS, { activePunches: {}, history: [] }),
+        adjustments: readFirstJson(ADJ_KEYS, [])
+      };
+      const resp = await requestAetherSync('POST', Object.assign({ snapshot: snapshot }, extraPayload || {}));
+      if (resp && resp.updatedAtMs) lastAppliedTs = resp.updatedAtMs;
+    }, 220);
+  }
+
+  async function pullNow() {
+    const resp = await requestAetherSync('GET');
+    if (resp) applyRemoteState(resp);
+  }
+
+  // Intercept relevant localStorage.setItem mutations so every punch, adjustment, or roster edit syncs via Aether immediately!
+  const origSetItem = Storage.prototype.setItem;
+  const watchedKeys = new Set(PAYROLL_KEYS.concat(PUNCHES_KEYS).concat(ADJ_KEYS));
+  Storage.prototype.setItem = function(k, v) {
+    origSetItem.call(this, k, v);
+    if (!isApplyingRemote && watchedKeys.has(k)) {
+      pushNow();
+    }
+  };
+
+  window.AETHER_SOS_PAIRED_BRIDGE = {
+    apiKeyPrefix: 'vst_sos_live_',
+    connected: true,
+    pushNow: pushNow,
+    pullNow: pullNow,
+    sendAlert: function(alertObj) { pushNow({ alert: alertObj }); }
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function() { pullNow(); });
+  } else {
+    pullNow();
+  }
+  setInterval(pullNow, 4500);
+})();
+</script>
+<!-- AETHER_SOS_PAIRED_BRIDGE_END -->
+
 </body>
 </html>
