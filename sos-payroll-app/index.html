@@ -320,6 +320,90 @@
   </style>
 </head>
 <body>
+<!-- SOS_PRIVATE_PIN_GATE_V1 -->
+<style id="sos-pin-gate-style">
+#sos-pin-gate{position:fixed;inset:0;z-index:2147483647;background:radial-gradient(circle at top,#141822 0%,#06070a 75%);display:flex;align-items:center;justify-content:center;padding:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#f8fafc;}
+#sos-pin-gate.unlocked{display:none !important;}
+.sos-pin-card{width:100%;max-width:360px;background:#10131b;border:1px solid rgba(212,175,55,0.45);border-radius:20px;padding:28px 22px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,0.75);}
+.sos-pin-badge{display:inline-block;font-size:11px;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;color:#fcd34d;background:rgba(212,175,55,0.12);border:1px solid rgba(212,175,55,0.35);padding:5px 12px;border-radius:999px;margin-bottom:14px;}
+.sos-pin-title{font-size:21px;font-weight:900;color:#ffffff;margin-bottom:6px;}
+.sos-pin-sub{font-size:13px;color:#94a3b8;margin-bottom:20px;line-height:1.45;}
+.sos-pin-dots{display:flex;justify-content:center;gap:14px;margin-bottom:14px;}
+.sos-pin-dot{width:16px;height:16px;border-radius:50%;border:2px solid #475569;background:transparent;transition:all 0.15s;}
+.sos-pin-dot.filled{background:#d4af37;border-color:#fcd34d;box-shadow:0 0 12px rgba(212,175,55,0.65);}
+.sos-pin-err{min-height:20px;font-size:13px;font-weight:700;color:#f87171;margin-bottom:12px;}
+.sos-pin-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:260px;margin:0 auto;}
+.sos-pin-btn{height:56px;border-radius:14px;border:1px solid #262f40;background:#171c28;color:#f8fafc;font-size:22px;font-weight:800;cursor:pointer;transition:transform 0.08s,background 0.12s;}
+.sos-pin-btn:active{transform:scale(0.95);background:#252d3f;}
+.sos-pin-btn.alt{font-size:14px;font-weight:700;color:#94a3b8;}
+.sos-pin-btn.go{background:linear-gradient(135deg,#d4af37,#b48a1e);color:#090a0d;border-color:#fcd34d;font-size:15px;}
+</style>
+<div id="sos-pin-gate" role="dialog" aria-modal="true" aria-label="SOS Payroll Private Access">
+  <div class="sos-pin-card">
+    <div class="sos-pin-badge">🔒 SOS Internal Only</div>
+    <div class="sos-pin-title">SOS Payroll</div>
+    <div class="sos-pin-sub">Private Spotless Office Solutions portal.<br>Enter your 4-digit SOS access PIN to unlock.</div>
+    <div class="sos-pin-dots" id="sos-pin-dots">
+      <div class="sos-pin-dot"></div><div class="sos-pin-dot"></div><div class="sos-pin-dot"></div><div class="sos-pin-dot"></div>
+    </div>
+    <div class="sos-pin-err" id="sos-pin-err"></div>
+    <div class="sos-pin-pad">
+      <button type="button" class="sos-pin-btn" onclick="window.__sosPinKey('1')">1</button>
+      <button type="button" class="sos-pin-btn" onclick="window.__sosPinKey('2')">2</button>
+      <button type="button" class="sos-pin-btn" onclick="window.__sosPinKey('3')">3</button>
+      <button type="button" class="sos-pin-btn" onclick="window.__sosPinKey('4')">4</button>
+      <button type="button" class="sos-pin-btn" onclick="window.__sosPinKey('5')">5</button>
+      <button type="button" class="sos-pin-btn" onclick="window.__sosPinKey('6')">6</button>
+      <button type="button" class="sos-pin-btn" onclick="window.__sosPinKey('7')">7</button>
+      <button type="button" class="sos-pin-btn" onclick="window.__sosPinKey('8')">8</button>
+      <button type="button" class="sos-pin-btn" onclick="window.__sosPinKey('9')">9</button>
+      <button type="button" class="sos-pin-btn alt" onclick="window.__sosPinClear()">Clear</button>
+      <button type="button" class="sos-pin-btn" onclick="window.__sosPinKey('0')">0</button>
+      <button type="button" class="sos-pin-btn go" onclick="window.__sosPinSubmit()">Unlock</button>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var KEY = 'sos_payroll_pin_unlocked_v1';
+  var PIN = '0000';
+  var buf = '';
+  var gate = document.getElementById('sos-pin-gate');
+  var dots = document.querySelectorAll('#sos-pin-dots .sos-pin-dot');
+  var err = document.getElementById('sos-pin-err');
+  try { if (sessionStorage.getItem(KEY) === '1' && gate) { gate.classList.add('unlocked'); } } catch(e){}
+  function render(){
+    for (var i=0;i<dots.length;i++) dots[i].classList.toggle('filled', i < buf.length);
+  }
+  window.__sosPinClear = function(){ buf=''; if(err) err.textContent=''; render(); };
+  window.__sosPinSubmit = function(){
+    if (buf === PIN) {
+      try { sessionStorage.setItem(KEY, '1'); } catch(e){}
+      if (gate) gate.classList.add('unlocked');
+      buf = '';
+    } else {
+      if (err) err.textContent = 'Incorrect PIN. Authorized SOS personnel only.';
+      buf = '';
+      render();
+    }
+  };
+  window.__sosPinKey = function(d){
+    if (buf.length >= 4) return;
+    buf += String(d);
+    if (err) err.textContent = '';
+    render();
+    if (buf.length === 4) setTimeout(window.__sosPinSubmit, 90);
+  };
+  window.addEventListener('keydown', function(e){
+    if (!gate || gate.classList.contains('unlocked')) return;
+    if (e.key >= '0' && e.key <= '9') window.__sosPinKey(e.key);
+    else if (e.key === 'Backspace') { buf = buf.slice(0, -1); render(); }
+    else if (e.key === 'Enter') window.__sosPinSubmit();
+  });
+})();
+</script>
+<!-- /SOS_PRIVATE_PIN_GATE_V1 -->
+
 <!-- SPOTLESS EXECUTIVE OWNER 0000 PIN GATE -->
 <div id="sosOwnerPinGateOverlay" style="position:fixed; inset:0; z-index:2147483647; background:#090A0D; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:20px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
   <div style="width:100%; max-width:400px; background:linear-gradient(135deg,#161A22 0%,#0F1218 100%); border:2px solid #D4AF37; border-radius:16px; padding:24px 20px; box-shadow:0 8px 32px rgba(0,0,0,0.85), 0 0 24px rgba(212,175,55,0.25); text-align:center;">
